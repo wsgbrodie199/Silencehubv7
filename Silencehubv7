@@ -1,0 +1,374 @@
+-- [[ SILENCE HUB V7- Join https://discord.gg/gEHR6WATJU To Buy Updated Versions When they release]]
+local Rayfield = nil
+local success, err = pcall(function()
+    Rayfield = loadstring(game:HttpGet('https://sirius.menu/rayfield'))()
+end)
+
+local TweenService = game:GetService("TweenService")
+local RunService = game:GetService("RunService")
+local Players = game:GetService("Players")
+local LocalPlayer = Players.LocalPlayer
+local ProximityPromptService = game:GetService("ProximityPromptService")
+
+-- [[ GLOBAL STATE ]]
+getgenv().Toggles = {
+    Fly = false,
+    FlySpeed = 50,
+    WalkSpeed = 16,
+    JumpPower = 50,
+    ESP = false,
+    PetESP = false,
+    Noclip = false,
+    Aimbot = false,
+    TweenSpeed = 1,
+    InstantPrompt = false,
+    Waypoint = nil,
+    TargetPet = nil,
+    SafetyKick = true 
+}
+
+-- [[ 1. PET UTILITIES & LEADERBOARD ]]
+local function ParsePetValue(text)
+    local numericPart = text:match("%$(%d+%.?%d*)")
+    if not numericPart then return 0 end
+    local value = tonumber(numericPart)
+    
+    if text:find("T") or text:find("t") then value = value * 1000000000000
+    elseif text:find("B") or text:find("b") then value = value * 1000000000
+    elseif text:find("M") or text:find("m") then value = value * 1000000 
+    elseif text:find("K") or text:find("k") then value = value * 1000 end
+    return value
+end
+
+-- Create Leaderboard UI
+local ListGui = Instance.new("ScreenGui", (game:GetService("CoreGui") or LocalPlayer:WaitForChild("PlayerGui")))
+ListGui.Name = "SilencePetList"
+
+local MainFrame = Instance.new("Frame", ListGui)
+MainFrame.Size = UDim2.new(0, 200, 0, 300)
+MainFrame.Position = UDim2.new(1, -210, 0.5, -150)
+MainFrame.BackgroundColor3 = Color3.fromRGB(20, 20, 20)
+MainFrame.BackgroundTransparency = 0.3
+Instance.new("UICorner", MainFrame).CornerRadius = UDim.new(0, 10)
+
+local Title = Instance.new("TextLabel", MainFrame)
+Title.Size = UDim2.new(1, 0, 0, 30)
+Title.Text = "TOP 10 SERVER PETS"
+Title.TextColor3 = Color3.fromRGB(0, 255, 127)
+Title.Font = Enum.Font.GothamBold
+Title.TextSize = 14
+Title.BackgroundTransparency = 1
+
+local Container = Instance.new("ScrollingFrame", MainFrame)
+Container.Size = UDim2.new(1, -10, 1, -40)
+Container.Position = UDim2.new(0, 5, 0, 35)
+Container.BackgroundTransparency = 1
+Container.ScrollBarThickness = 2
+Container.CanvasSize = UDim2.new(0, 0, 0, 0)
+local Layout = Instance.new("UIListLayout", Container)
+Layout.Padding = UDim.new(0, 5)
+
+local function UpdatePetLeaderboard()
+    local pets = {}
+    for _, v in pairs(workspace:GetDescendants()) do
+        if v:IsA("TextLabel") and v.Text:find("/s") then
+            local val = ParsePetValue(v.Text)
+            if val > 0 then
+                local model = v:FindFirstAncestorOfClass("Model") or v.Parent
+                table.insert(pets, {Name = model.Name, Value = val, Text = v.Text})
+            end
+        end
+    end
+
+    table.sort(pets, function(a, b) return a.Value > b.Value end)
+
+    for _, child in pairs(Container:GetChildren()) do
+        if child:IsA("TextLabel") then child:Destroy() end
+    end
+
+    for i = 1, math.min(10, #pets) do
+        local pet = pets[i]
+        local lbl = Instance.new("TextLabel", Container)
+        lbl.Size = UDim2.new(1, 0, 0, 20)
+        lbl.BackgroundTransparency = 1
+        lbl.Text = i .. ". " .. pet.Name .. " [" .. pet.Text .. "]"
+        lbl.TextColor3 = Color3.new(1, 1, 1)
+        lbl.Font = Enum.Font.Gotham
+        lbl.TextSize = 11
+        lbl.TextXAlignment = Enum.TextXAlignment.Left
+    end
+end
+
+-- Update loop for leaderboard
+task.spawn(function()
+    while true do
+        pcall(UpdatePetLeaderboard)
+        task.wait(5)
+    end
+end)
+
+local function UpdatePetESP()
+    if not getgenv().Toggles.PetESP then 
+        getgenv().Toggles.TargetPet = nil
+        for _, v in pairs(workspace:GetDescendants()) do
+            if v.Name == "SilencePetHL" then v:Destroy() end
+        end
+        return 
+    end
+
+    local topPet = nil
+    local topValue = 300000 
+
+    for _, v in pairs(workspace:GetDescendants()) do
+        if v:IsA("TextLabel") and v.Text:find("/s") then
+            local currentVal = ParsePetValue(v.Text)
+            if currentVal >= topValue then
+                topValue = currentVal
+                topPet = v:FindFirstAncestorOfClass("Model") or v.Parent
+            end
+        end
+    end
+
+    for _, old in pairs(workspace:GetDescendants()) do
+        if old.Name == "SilencePetHL" then old:Destroy() end
+    end
+
+    if topPet then
+        getgenv().Toggles.TargetPet = topPet
+        local hl = Instance.new("Highlight")
+        hl.Name = "SilencePetHL"
+        hl.FillColor = Color3.fromRGB(0, 255, 0)
+        hl.OutlineColor = Color3.fromRGB(255, 255, 255)
+        hl.Parent = topPet
+    else
+        getgenv().Toggles.TargetPet = nil
+    end
+end
+
+-- [[ 2. FLY ENGINE ]]
+local bv, bg = nil, nil
+local function UpdateFly()
+    local char = LocalPlayer.Character
+    local hrp = char and char:FindFirstChild("HumanoidRootPart")
+    
+    if getgenv().Toggles.Fly and hrp then
+        if not bv then
+            bv = Instance.new("BodyVelocity", hrp)
+            bv.MaxForce = Vector3.new(math.huge, math.huge, math.huge)
+            bg = Instance.new("BodyGyro", hrp)
+            bg.MaxTorque = Vector3.new(math.huge, math.huge, math.huge)
+            bg.P = 10000
+        end
+        
+        local cam = workspace.CurrentCamera
+        local moveDir = char.Humanoid.MoveDirection
+        
+        if moveDir.Magnitude > 0 then
+            bv.Velocity = cam.CFrame.LookVector * getgenv().Toggles.FlySpeed
+        else
+            bv.Velocity = Vector3.new(0, 0, 0)
+        end
+        bg.CFrame = cam.CFrame
+    else
+        if bv then bv:Destroy() bv = nil end
+        if bg then bg:Destroy() bg = nil end
+    end
+end
+
+-- [[ 3. INSTANT PROXIMITY PROMPT ]]
+ProximityPromptService.PromptButtonHoldBegan:Connect(function(prompt)
+    if getgenv().Toggles.InstantPrompt then
+        prompt.HoldDuration = 0
+        if fireproximityprompt then fireproximityprompt(prompt) end
+    end
+end)
+
+-- [[ 4. SECURITY SCANNER ]]
+local function ScanForText(obj)
+    if obj:IsA("TextLabel") or obj:IsA("TextBox") or obj:IsA("TextButton") then
+        local function check()
+            if getgenv().Toggles.SafetyKick and string.find(string.lower(obj.Text), "you stole") then
+                LocalPlayer:Kick("\n[Silence Hub FUCKING MOGS AND STOLE A PET]\nSafety Kick")
+            end
+        end
+        check()
+        obj:GetPropertyChangedSignal("Text"):Connect(check)
+    end
+end
+game.DescendantAdded:Connect(ScanForText)
+
+-- [[ 5. THE MENU ]]
+if Rayfield then
+    local Window = Rayfield:CreateWindow({
+        Name = "Silence Hub",
+        LoadingTitle = "Made By @skelemade",
+        LoadingSubtitle = "This Script Is Fucking Goated discord.gg/gEHR6WATJU",
+        ConfigurationSaving = {Enabled = true, FolderName = "SilenceHubData", FileName = "Config"},
+        KeySystem = true,
+        KeySettings = {
+            Title = "Silence Hub | Access",
+            Subtitle = "Key System",
+            Note = "discord.gg/gEHR6WATJU",
+            FileName = "SilenceKey",
+            SaveKey = true,
+            Key = {"silent"} 
+        }
+    })
+
+    local MainTab = Window:CreateTab("Main", 4483362458)
+    local VisualsTab = Window:CreateTab("Visuals", 4483345998)
+
+    MainTab:CreateSection("Automation")
+    MainTab:CreateToggle({
+        Name = "Anti-Steal Safety Kick",
+        CurrentValue = true,
+        Callback = function(V) getgenv().Toggles.SafetyKick = V end,
+    })
+
+    MainTab:CreateToggle({
+        Name = "Instant Proximity Prompt",
+        CurrentValue = false,
+        Callback = function(V) getgenv().Toggles.InstantPrompt = V end,
+    })
+
+    MainTab:CreateSection("Character Modifiers")
+    MainTab:CreateSlider({
+        Name = "Walk Speed",
+        Range = {16, 250},
+        Increment = 1,
+        CurrentValue = 16,
+        Callback = function(V) getgenv().Toggles.WalkSpeed = V end,
+    })
+
+    MainTab:CreateSlider({
+        Name = "Jump Power",
+        Range = {50, 500},
+        Increment = 1,
+        CurrentValue = 50,
+        Callback = function(V) 
+            getgenv().Toggles.JumpPower = V 
+            if LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("Humanoid") then
+                LocalPlayer.Character.Humanoid.UseJumpPower = true
+            end
+        end,
+    })
+
+    MainTab:CreateToggle({
+        Name = "Fly",
+        CurrentValue = false,
+        Callback = function(V) getgenv().Toggles.Fly = V end,
+    })
+
+    MainTab:CreateSlider({
+        Name = "Fly Speed",
+        Range = {10, 500},
+        Increment = 1,
+        CurrentValue = 50,
+        Callback = function(V) getgenv().Toggles.FlySpeed = V end,
+    })
+
+    MainTab:CreateSection("Waypoint Management")
+    MainTab:CreateSlider({
+        Name = "Tween Speed",
+        Range = {0.1, 10},
+        Increment = 0.5,
+        CurrentValue = 2,
+        Callback = function(V) getgenv().Toggles.TweenSpeed = V end,
+    })
+
+    MainTab:CreateButton({
+        Name = "Set Waypoint",
+        Callback = function()
+            if LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart") then
+                getgenv().Toggles.Waypoint = LocalPlayer.Character.HumanoidRootPart.CFrame
+                Rayfield:Notify({Title = "System", Content = "Waypoint Saved", Duration = 2})
+            end
+        end,
+    })
+
+    MainTab:CreateToggle({
+        Name = "Noclip",
+        CurrentValue = false,
+        Callback = function(V) getgenv().Toggles.Noclip = V end,
+    })
+
+    VisualsTab:CreateSection("ESP Options")
+    VisualsTab:CreateToggle({
+        Name = "Highest Money Pet ESP (300K+)",
+        CurrentValue = false,
+        Callback = function(V) getgenv().Toggles.PetESP = V end,
+    })
+
+    VisualsTab:CreateToggle({
+        Name = "Enable Player ESP",
+        CurrentValue = false,
+        Callback = function(V) getgenv().Toggles.ESP = V end,
+    })
+end
+
+-- [[ 6. ON-SCREEN BUTTONS ]]
+local ScreenGui = Instance.new("ScreenGui", (game:GetService("CoreGui") or LocalPlayer:WaitForChild("PlayerGui")))
+ScreenGui.Name = "SilenceNavUI"
+
+local function CreateNavBtn(name, text, pos, color)
+    local btn = Instance.new("TextButton", ScreenGui)
+    btn.Name = name
+    btn.Size = UDim2.new(0, 150, 0, 40)
+    btn.Position = pos
+    btn.BackgroundColor3 = color
+    btn.Text = text
+    btn.TextColor3 = Color3.new(1, 1, 1)
+    btn.Font = Enum.Font.GothamBold
+    btn.TextSize = 12
+    btn.Draggable = true
+    Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 8)
+    return btn
+end
+
+local WpBtn = CreateNavBtn("WpBtn", "Tween to Waypoint", UDim2.new(0.5, -155, 0.85, 0), Color3.fromRGB(45, 45, 45))
+local PetBtn = CreateNavBtn("PetBtn", "Tween to Best Pet", UDim2.new(0.5, 5, 0.85, 0), Color3.fromRGB(0, 100, 0))
+
+WpBtn.MouseButton1Click:Connect(function()
+    if getgenv().Toggles.Waypoint and LocalPlayer.Character then
+        local info = TweenInfo.new(getgenv().Toggles.TweenSpeed, Enum.EasingStyle.Linear)
+        TweenService:Create(LocalPlayer.Character.HumanoidRootPart, info, {CFrame = getgenv().Toggles.Waypoint}):Play()
+    end
+end)
+
+PetBtn.MouseButton1Click:Connect(function()
+    if getgenv().Toggles.TargetPet and LocalPlayer.Character then
+        local target = getgenv().Toggles.TargetPet
+        local targetCF = target:IsA("Model") and target:GetPivot() or target.CFrame
+        local info = TweenInfo.new(getgenv().Toggles.TweenSpeed, Enum.EasingStyle.Linear)
+        TweenService:Create(LocalPlayer.Character.HumanoidRootPart, info, {CFrame = targetCF}):Play()
+    end
+end)
+
+-- [[ 7. ENGINE LOOPS ]]
+RunService.Heartbeat:Connect(function()
+    local char = LocalPlayer.Character
+    if not char or not char:FindFirstChild("Humanoid") then return end
+
+    char.Humanoid.WalkSpeed = getgenv().Toggles.WalkSpeed
+    char.Humanoid.JumpPower = getgenv().Toggles.JumpPower
+    
+    UpdateFly()
+
+    if getgenv().Toggles.Noclip then
+        for _, v in pairs(char:GetDescendants()) do
+            if v:IsA("BasePart") then v.CanCollide = false end
+        end
+    end
+    
+    pcall(UpdatePetESP)
+
+    for _, p in pairs(Players:GetPlayers()) do
+        if p ~= LocalPlayer and p.Character then
+            local hl = p.Character:FindFirstChild("SilenceHighlight")
+            if getgenv().Toggles.ESP then
+                if not hl then hl = Instance.new("Highlight", p.Character) hl.Name = "SilenceHighlight" end
+                hl.Enabled = true
+            elseif hl then hl.Enabled = false end
+        end
+    end
+end)
